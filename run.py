@@ -2,12 +2,14 @@
 import sys
 import random
 from PyQt5.QtCore import Qt, pyqtSignal, QRectF, QPointF
-from PyQt5.QtGui import QPainter, QPen, QBrush, QColor, QFont, QFontMetrics, QPixmap
-
+from PyQt5.QtGui import QPainter, QPen, QBrush, QColor, QFont, QFontMetrics, QPixmap, QIcon, QWheelEvent
 from PyQt5.QtWidgets import (
     QApplication, QWidget, QMainWindow, QHBoxLayout, QVBoxLayout, QLabel,
     QPushButton, QSizePolicy, QMessageBox, QFrame, QTextEdit
 )
+from PyQt5.QtWidgets import QWidget, QVBoxLayout, QPushButton
+from PyQt5.QtGui import QIcon
+from PyQt5.QtCore import QSize
 
 import minilzo
 sys.modules["lzo"] = minilzo  # 伪装成 lzo，readmdict 会用它
@@ -48,7 +50,6 @@ def read_chars_from_file(filename):
         chars = [line.strip() for line in f if line.strip()]
     return chars
 
-# 随机取一个汉字
 def random_char(chars):
     return random.choice(chars)
 
@@ -95,6 +96,86 @@ class ChineseDict:
         else:
             return f"未找到: {word}"
 
+class SideBar(QWidget):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+
+        # 默认窄条宽度和展开宽度
+        self.collapsed_width = 60
+        self.expanded_width = 200
+        self.setFixedWidth(self.collapsed_width)
+
+        # 固定暗色背景，不透明
+        self.setStyleSheet("""
+            QWidget#SideBar {
+                background-color: #1e1e1e;  /* 暗色背景 */
+            }
+            QPushButton {
+                background: #1e1e1e;       /* 按钮背景同侧边栏 */
+                border: none;
+                color: #f1f5f9;
+                text-align: left;
+                padding-left: 10px;
+            }
+            QPushButton:hover {
+                background: #333333;        /* Hover深灰色 */
+                border-radius: 5px;
+            }
+            QPushButton:pressed {
+                background: #444444;        /* 按下更深色 */
+            }
+        """)
+        self.setObjectName("SideBar")
+
+        # 垂直布局
+        self.layout = QVBoxLayout(self)
+        self.layout.setContentsMargins(0, 20, 0, 20)
+        self.layout.setSpacing(10)
+
+        # 创建按钮（图标+文字）
+        self.buttons = []
+        self.add_button("新局", "Assets/icons/reset.png")
+        self.add_button("悔棋", "Assets/icons/undo.png")
+        self.add_button("关于", "Assets/icons/about.png")
+
+        self.layout.addStretch()
+
+        # 宽度动画
+        self.animation = QPropertyAnimation(self, b"minimumWidth")
+        self.animation.setDuration(200)
+
+        # 鼠标事件追踪
+        self.setMouseTracking(True)
+
+    def add_button(self, text, icon_path):
+        btn = QPushButton(text)
+        btn.setIcon(QIcon(icon_path))
+        btn.setIconSize(QSize(32, 32))
+        btn.setCursor(Qt.PointingHandCursor)
+        btn.installEventFilter(self)
+        self.layout.addWidget(btn)
+        self.buttons.append(btn)
+        return btn
+
+    def enterEvent(self, event):
+        # 鼠标进入展开
+        self.animate_width(self.expanded_width)
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        # 鼠标离开收起
+        self.animate_width(self.collapsed_width)
+        super().leaveEvent(event)
+
+    def animate_width(self, target_width):
+        self.animation.stop()
+        self.animation.setStartValue(self.width())
+        self.animation.setEndValue(target_width)
+        self.animation.start()
+
+    def eventFilter(self, obj, event):
+        # 按钮 hover 效果已由样式控制
+        return super().eventFilter(obj, event)
 
 class PreviewPanel(QWidget):
     def __init__(self, parent=None):
@@ -109,19 +190,11 @@ class PreviewPanel(QWidget):
         self.title = QLabel("棋子释义", self)
         self.title.setStyleSheet("font-size:20px; font-weight:600;")
 
-        # 当前手方
-        self.turn_label = QLabel("当前手方：黑", self)
-        self.turn_label.setStyleSheet("margin-top:6px; font-weight:600;")
-
-        # 操作提示
-        self.hint = QLabel("左键：落子\n右键：悔棋（退一步）", self)
-        self.hint.setStyleSheet("color:#666; margin-top:6px;")
-
         # 字典释义显示区（多行可滚动）
         self.explain = QTextEdit(self)
         self.explain.setReadOnly(True)
         self.explain.setStyleSheet("margin-top:10px; font-size:14px; color:#333;")
-        self.explain.setText("将鼠标移到空交点上看看~")
+        self.explain.setText("将鼠标移到棋子上看看~")
 
         # 字典初始化
         self.dict_obj = ChineseDict("Assets/AncientChineseDictV2/AncientChineseDict.mdx")
@@ -132,29 +205,127 @@ class PreviewPanel(QWidget):
         hl = QFrame(self)
         hl.setFrameShape(QFrame.HLine)
         lay.addWidget(hl)
-        lay.addWidget(self.turn_label)
-        lay.addWidget(self.hint)
         lay.addSpacing(8)
         lay.addWidget(self.explain, 1)
         lay.addStretch(1)
 
     def update_turn(self, is_black_turn: bool):
         self.turn_color = STONE_BLACK if is_black_turn else STONE_RED
-        self.turn_label.setText("当前手方：黑" if is_black_turn else "当前手方：红")
 
     def update_hover(self, ch: str, color: QColor):
         self.hover_char = ch
         if not ch:
-            self.explain.setText("将鼠标移到空交点上看看~")
+            self.explain.setText("将鼠标移到棋子上看看~")
         else:
             explanation = self.dict_obj.lookup(ch)
             self.explain.setText(explanation)
 
+class GameWidget(QWidget):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.pad = PadWidget()
+        self.board = BoardWidget()
+
+        game_layout = QHBoxLayout(self)
+        game_layout.addWidget(self.board, 1)
+        game_layout.addWidget(self.pad)
+        self.setLayout(game_layout)
+        self.board.chChanged.connect(self.update_bucket)
+
+
+    def update_bucket(self, next_ch: str, color: QColor):
+        # 回合变化后，把下一手更新到棋篓
+        self.pad.bucket.update_stone(next_ch, color)
+
+class StoneBucketWidget(QWidget):
+    hoverChanged = pyqtSignal(str, QColor)
+    """用于显示下一手棋子的棋篓"""
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.is_black = True
+        self.ch = ""
+        self.color = None
+        self.setFixedSize(80, 80)
+    
+    def enterEvent(self, event):
+        self.hoverChanged.emit(self.ch, self.color)
+        super().enterEvent(event)
+
+    def update_stone(self, next_ch: str, color: QColor):
+        self.ch = next_ch
+        self.color = color
+        self.update()
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHints(QPainter.Antialiasing)
+
+        w, h = self.width(), self.height()
+
+        # 棋篓外框
+        rect = QRectF(5, 5, w-10, h-10)
+        painter.setPen(QPen(QColor("#7b5b1c"), 4))
+        painter.setBrush(QColor("#d9c29c"))   # 淡色木纹
+        painter.drawRoundedRect(rect, 12, 12)
+
+        # 没有字时，不画棋子
+        if not self.ch:
+            return
+
+        # 棋子
+        radius = min(w, h) * 0.35
+
+        center = QPointF(w/2, h/2)
+        painter.setBrush(self.color)
+        painter.setPen(Qt.NoPen)
+        painter.drawEllipse(center, radius, radius)
+
+        # 汉字
+        painter.setPen(TEXT_BLACK if self.is_black else TEXT_RED)
+        font = QFont("Microsoft YaHei UI", int(radius*0.9))
+        font.setBold(True)
+        painter.setFont(font)
+
+        fm = QFontMetrics(font)
+        tw = fm.horizontalAdvance(self.ch)
+        th = fm.ascent()
+        p = QPointF(center.x() - tw/2, center.y() + th/2 - 2)
+        painter.drawText(p, self.ch)
+
+class PadWidget(QWidget):
+    def __init__(self):
+        super().__init__()
+        self.next_is_black = True
+        self.setFixedWidth(90)  # 边栏宽度
+        self.bucket = StoneBucketWidget()
+        self.btn_undo = QPushButton("悔棋")
+        self.btn_rand = QPushButton("切棋")
+        self.btn_set = QPushButton("换棋")
+        for b in (self.btn_undo, self.btn_rand, self.btn_set):
+            b.setCursor(Qt.PointingHandCursor)
+            b.setStyleSheet("""
+                QPushButton{
+                    padding:8px 14px; border-radius:10px; 
+                    background:#1f2937; color:#f8fafc; font-weight:600;
+                }
+                QPushButton:hover{ background:#111827; }
+                QPushButton:pressed{ background:#0b1220; }
+            """)    
+
+        pad_layout = QVBoxLayout()
+        pad_layout.addWidget(self.bucket)
+        pad_layout.addStretch(1)      
+        pad_layout.addWidget(self.btn_undo)
+        pad_layout.addWidget(self.btn_rand)
+        pad_layout.addWidget(self.btn_set)
+
+        self.setLayout(pad_layout)
 
 class BoardWidget(QWidget):
     """棋盘与交互"""
     hoverChanged = pyqtSignal(str, QColor)
     turnChanged = pyqtSignal(bool)
+    chChanged = pyqtSignal(str, QColor)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -169,17 +340,20 @@ class BoardWidget(QWidget):
 
         # 下一手要用的汉字
         self.next_char = random_cjk()
+        self.chChanged.emit(self.next_char, STONE_BLACK if self.is_black_turn else STONE_RED)
 
-    # ---------- 逻辑 ----------
+        self.preview = None
+
+
     def reset(self):
         self.is_black_turn = True
         self.stones.clear()
         self.history.clear()
         self.hover_pos = None
         self.next_char = random_cjk()   # 重置时也重新生成
+        self.chChanged.emit(self.next_char, STONE_BLACK if self.is_black_turn else STONE_RED)
         self.turnChanged.emit(self.is_black_turn)
         self.update()
-
 
     def undo(self):
         if not self.history:
@@ -192,16 +366,15 @@ class BoardWidget(QWidget):
 
         # 悔棋后也重新生成一个新汉字，保证一致
         self.next_char = random_cjk()
+        self.chChanged.emit(self.next_char, STONE_BLACK if self.is_black_turn else STONE_RED)
 
         self.update()
 
-
-    # ---------- 事件 ----------
     def mouseMoveEvent(self, event):
         pos = event.pos()
         rc = self.pos_to_rc(pos)
+        self.hover_pos = rc
         if rc is None :
-            self.hover_pos = None
             self.hoverChanged.emit("", QColor())
             self.update()
             return
@@ -209,10 +382,6 @@ class BoardWidget(QWidget):
             self.hoverChanged.emit(self.stones[rc][1], QColor())
             self.update()
             return
-        self.hover_pos = rc
-        color = STONE_BLACK if self.is_black_turn else STONE_RED
-        # 悬浮时用 next_char
-        self.hoverChanged.emit(self.next_char, color)
         self.update()
 
     def leaveEvent(self, e):
@@ -240,10 +409,29 @@ class BoardWidget(QWidget):
 
         # 为下一手生成新汉字
         self.next_char = random_cjk()
+        self.chChanged.emit(self.next_char, STONE_BLACK if self.is_black_turn else STONE_RED)
 
         self.update()
 
-    # ---------- 几何 ----------
+    def wheelEvent(self, event):
+        if self.preview and self.hover_pos in self.stones:
+            QApplication.postEvent(self.preview.explain.viewport(), 
+                        QWheelEvent(
+                            event.position(),
+                            event.globalPosition(),
+                            event.pixelDelta(),
+                            event.angleDelta(),
+                            event.buttons(),
+                            event.modifiers(),
+                            event.phase(),
+                            event.inverted(),
+                            event.source()
+                        ))
+            return
+        else:
+            # 默认行为（比如缩放棋盘时可用）
+            super().wheelEvent(event)
+
     def rc_to_pos(self, r, c):
         # 返回该交点的窗口坐标
         x0 = MARGIN
@@ -271,7 +459,6 @@ class BoardWidget(QWidget):
                 return (r, c)
         return None
 
-    # ---------- 绘制 ----------
     def paintEvent(self, e):
         super().paintEvent(e)
         painter = QPainter(self)
@@ -327,12 +514,6 @@ class BoardWidget(QWidget):
         for (r, c), (is_black, ch) in self.stones.items():
             self.draw_stone(painter, r, c, is_black, ch)
 
-        # 悬浮预览：始终使用 next_char
-        if self.hover_pos is not None and self.hover_pos not in self.stones:
-            r, c = self.hover_pos
-            is_black = self.is_black_turn
-            self.draw_stone(painter, r, c, is_black, self.next_char, preview=True)
-
     def draw_stone(self, painter: QPainter, r, c, is_black, ch, preview=False):
         p = self.rc_to_pos(r, c)
         radius = self.cell * 0.42
@@ -362,57 +543,37 @@ class BoardWidget(QWidget):
             th = fm.ascent()
             painter.drawText(QPointF(p.x() - tw / 2, p.y() + th / 2 - 2), ch)
 
-
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("汉字棋 · 19×19")
+        self.setWindowTitle("演棋 · 19*19")
         self.resize(1000, 760)
 
-        self.board = BoardWidget()
+        # self.sidebar = SideBar()
+        self.game_widget = GameWidget()
         self.panel = PreviewPanel()
+        self.game_widget.board.preview = self.panel
 
-        # 顶部工具栏（简单按钮）
-        self.btn_reset = QPushButton("新局")
-        self.btn_undo = QPushButton("悔棋")
-        self.btn_about = QPushButton("关于")
-        self.btn_reset.clicked.connect(self.board.reset)
-        self.btn_undo.clicked.connect(self.board.undo)
-        self.btn_about.clicked.connect(self.show_about)
+        game_zone_layout = QVBoxLayout()
+        game_zone_layout.addStretch(1)      # 上方拉伸
+        game_zone_layout.addWidget(self.game_widget, 1)
+        game_zone_layout.addStretch(1) 
 
-        bar = QVBoxLayout()
-        for b in (self.btn_reset, self.btn_undo, self.btn_about):
-            b.setCursor(Qt.PointingHandCursor)
-            b.setStyleSheet("""
-                QPushButton{
-                    padding:8px 14px; border-radius:10px; 
-                    background:#1f2937; color:#f8fafc; font-weight:600;
-                }
-                QPushButton:hover{ background:#111827; }
-                QPushButton:pressed{ background:#0b1220; }
-            """)
-            bar.addWidget(b)
-        bar.addStretch(1)
+        main_layout = QHBoxLayout()
+        # main_layout.addWidget(self.sidebar)
+        main_layout.addStretch(1)
+        main_layout.addLayout(game_zone_layout, 1)
+        main_layout.addStretch(1)
+        main_layout.addWidget(self.panel)
 
-        left = QHBoxLayout()
-        left.addLayout(bar)
-        left.addStretch(1) 
-        left.addWidget(self.board, 1)
-        left.addStretch(1) 
-
-        root = QHBoxLayout()
-        left_wrap = QWidget()
-        left_wrap.setLayout(left)
-        root.addWidget(left_wrap, 1)
-        root.addWidget(self.panel)
-
-        central = QWidget()
-        central.setLayout(root)
-        self.setCentralWidget(central)
+        main_widget = QWidget()
+        main_widget.setLayout(main_layout)
+        self.setCentralWidget(main_widget)
 
         # 信号连接
-        self.board.hoverChanged.connect(self.on_hover_changed)
-        self.board.turnChanged.connect(self.panel.update_turn)
+        self.game_widget.board.hoverChanged.connect(self.on_hover_changed)
+        self.game_widget.pad.bucket.hoverChanged.connect(self.on_hover_changed)
+        # self.game_widget.board.turnChanged.connect(self.panel.update_turn)
         # 初始手方
         self.panel.update_turn(True)
 
@@ -433,7 +594,7 @@ class MainWindow(QMainWindow):
     def show_about(self):
         QMessageBox.information(
             self, "关于",
-            "汉字棋（演示版）\n\n"
+            "演棋（演示版）\n\n"
             "· 19×19 棋盘，黑红轮流落子\n"
             "· 每颗棋子随机一个汉字\n"
             "· 鼠标悬浮空点时，右侧显示落子示意\n"
@@ -443,6 +604,7 @@ class MainWindow(QMainWindow):
 
 def main():
     app = QApplication(sys.argv)
+    app.setWindowIcon(QIcon("Assets/images/logo.png"))
     mw = MainWindow()
     mw.show()
     sys.exit(app.exec_())
