@@ -1,3 +1,4 @@
+<img width="1680" height="1015" alt="snapshot" src="https://github.com/user-attachments/assets/26e50f9a-e8a6-4847-a2b6-3707a880d132" />
 # 演棋
 
 这是一个使用 Godot 4 重写的 19×19 汉字棋盘游戏。
