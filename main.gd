@@ -94,6 +94,25 @@ func _style_controls() -> void:
 	explanation.add_theme_color_override("default_color", Color("#333333"))
 	explanation.scroll_active = true
 	explanation.mouse_filter = Control.MOUSE_FILTER_STOP
+	var scroll_bar := explanation.get_v_scroll_bar()
+	var scroll_track := StyleBoxFlat.new()
+	scroll_track.bg_color = Color("#b8b8b8")
+	scroll_track.set_corner_radius_all(4)
+	scroll_track.content_margin_left = 6
+	scroll_track.content_margin_right = 6
+	scroll_bar.add_theme_stylebox_override("scroll", scroll_track)
+	var scroll_thumb := StyleBoxFlat.new()
+	scroll_thumb.bg_color = Color("#777777")
+	scroll_thumb.set_corner_radius_all(4)
+	scroll_thumb.content_margin_left = 6
+	scroll_thumb.content_margin_right = 6
+	scroll_bar.add_theme_stylebox_override("grabber", scroll_thumb)
+	var scroll_thumb_highlight := scroll_thumb.duplicate() as StyleBoxFlat
+	scroll_thumb_highlight.bg_color = Color("#666666")
+	scroll_bar.add_theme_stylebox_override("grabber_highlight", scroll_thumb_highlight)
+	var scroll_thumb_pressed := scroll_thumb.duplicate() as StyleBoxFlat
+	scroll_thumb_pressed.bg_color = Color("#555555")
+	scroll_bar.add_theme_stylebox_override("grabber_pressed", scroll_thumb_pressed)
 	var system_font := SystemFont.new()
 	system_font.font_names = PackedStringArray([
 		"PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "Noto Sans CJK SC",
